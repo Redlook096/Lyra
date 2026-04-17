@@ -1,0 +1,1036 @@
+import React, { useState, useRef, useEffect } from 'react';
+import { PromptInputBox } from './components/ui/prompt-input-box';
+import { Home } from 'lucide-react';
+import { GradualSpacing } from './components/ui/gradual-spacing';
+import { ChatMessage } from './components/ui/chat-message';
+import { streamChat, generateTitle, isQuotaExhaustedError, isApiKeyError, getStoredModel, setStoredModel } from './lib/gemini';
+import { t } from './lib/translations';
+import { AnimatePresence, motion } from 'framer-motion';
+import { SquarePen, Plus, Search, X, Check, Pencil, Trash2, Settings, MessageSquare, Download } from 'lucide-react';
+import { ThemeToggle } from './components/ui/theme-toggle';
+import { FakeTextStory } from './components/ui/fake-text-story';
+import { CreatorsMenu } from './components/ui/creators-menu';
+import { TextShimmer } from './components/ui/text-shimmer';
+import { ChatManagerModal } from './components/ui/chat-manager-modal';
+import { SettingsModal } from './components/ui/settings-modal';
+import { SiriOrb } from './components/SiriOrb';
+import { cn } from './lib/utils';
+import { buildWebsiteIntentAddendum, buildWebsiteThemeResearchAddendum } from './lib/theme-research';
+import { RadialCommandMenu, type RadialMenuItem } from './components/ui/radial-command-menu';
+
+interface Message {
+  role: 'user' | 'model';
+  content: string;
+}
+
+interface ChatSession {
+  id: string;
+  title: string;
+  date: Date;
+  messages: Message[];
+}
+
+const SIDEBAR_TRANSITION = { type: "spring", stiffness: 200, damping: 25, mass: 0.5 };
+
+const sidebarVariants = {
+  open: {
+    x: 0,
+    transition: { 
+      type: "spring", 
+      stiffness: 300, 
+      damping: 30, 
+      mass: 0.8,
+      staggerChildren: 0.05,
+      delayChildren: 0.1
+    }
+  },
+  closed: {
+    x: "-100%",
+    transition: { 
+      type: "spring", 
+      stiffness: 300, 
+      damping: 30, 
+      mass: 0.8
+    }
+  }
+};
+
+const itemVariants = {
+  open: { 
+    opacity: 1, 
+    x: 0, 
+    transition: { type: "spring", stiffness: 300, damping: 24 } 
+  },
+  closed: { 
+    opacity: 0, 
+    x: -20, 
+    transition: { duration: 0.2 } 
+  }
+};
+
+const AnimatedMenuIcon = ({ isOpen }: { isOpen: boolean }) => (
+  <div className="relative w-5 h-5 flex justify-center items-center">
+    <motion.span
+      initial={false}
+      animate={isOpen ? { rotate: 45, y: 6 } : { rotate: 0, y: 0 }}
+      transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
+      className="w-5 h-[2px] bg-current rounded-full absolute top-[4px] origin-center"
+    />
+    <motion.span
+      initial={false}
+      animate={isOpen ? { opacity: 0, scale: 0.5 } : { opacity: 1, scale: 1 }}
+      transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
+      className="w-5 h-[2px] bg-current rounded-full absolute top-[10px]"
+    />
+    <motion.span
+      initial={false}
+      animate={isOpen ? { rotate: -45, y: -6 } : { rotate: 0, y: 0 }}
+      transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
+      className="w-5 h-[2px] bg-current rounded-full absolute top-[16px] origin-center"
+    />
+  </div>
+);
+
+export default function App() {
+  const [currentView, setCurrentView] = useState<'chat' | 'creators-menu' | 'story'>('chat');
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [hasStarted, setHasStarted] = useState(false);
+  const [isStoryFullscreen, setIsStoryFullscreen] = useState(false);
+  const [isLoading, setIsLoading] = useState(false);
+  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+  const [isDark, setIsDark] = useState(true);
+  const [isMobile, setIsMobile] = useState(false);
+  const [isChatManagerOpen, setIsChatManagerOpen] = useState(false);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isRadialMenuOpen, setIsRadialMenuOpen] = useState(false);
+  const [isRadialMenuVisible, setIsRadialMenuVisible] = useState(false);
+  const [language, setLanguage] = useState('English');
+  const [aiMood, setAiMood] = useState('Neutral');
+  const [responseLength, setResponseLength] = useState<'short' | 'medium' | 'long'>('medium');
+  const [creativityLevel, setCreativityLevel] = useState<'low' | 'medium' | 'high'>('medium');
+  const [fontSize, setFontSize] = useState<'small' | 'base' | 'large'>('base');
+  const [fontFamily, setFontFamily] = useState<'sans' | 'serif' | 'mono'>(() => {
+    return (localStorage.getItem('fontFamily') as 'sans' | 'serif' | 'mono') || 'sans';
+  });
+  const [developerMode, setDeveloperMode] = useState(() => {
+    return localStorage.getItem('developerMode') === 'true';
+  });
+  const [streamResponses, setStreamResponses] = useState(() => {
+    return localStorage.getItem('streamResponses') !== 'false';
+  });
+  const [aiMemory, setAiMemory] = useState(() => {
+    return localStorage.getItem('aiMemory') || '';
+  });
+  const [sendWithEnter, setSendWithEnter] = useState(() => {
+    return localStorage.getItem('sendWithEnter') !== 'false';
+  });
+  const [model, setModel] = useState(() => {
+    return getStoredModel('openai');
+  });
+
+  useEffect(() => {
+    setStoredModel(model, 'openai');
+  }, [model]);
+
+  const [inputValue, setInputValue] = useState('');
+  const handleSubmitRef = useRef<((value: string) => void) | null>(null);
+  
+  const [history, setHistory] = useState<ChatSession[]>(() => {
+    const saved = localStorage.getItem('chatHistory');
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        return parsed.map((s: { id: string, title: string, date: string, messages: Message[] }) => ({
+          ...s,
+          date: new Date(s.date)
+        }));
+      } catch {
+        return [];
+      }
+    }
+    return [];
+  });
+  const [currentSessionId, setCurrentSessionId] = useState<string | null>(() => {
+    return localStorage.getItem('currentSessionId') || null;
+  });
+  const [searchQuery, setSearchQuery] = useState('');
+  const [isSearchActive, setIsSearchActive] = useState(false);
+  
+  // Renaming State
+  const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  
+  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const editInputRef = useRef<HTMLInputElement>(null);
+  const mainContentRef = useRef<HTMLDivElement>(null);
+  const isUserScrolledUp = useRef(false);
+  const isLoadingRef = useRef(false);
+  useEffect(() => {
+    isLoadingRef.current = isLoading;
+  }, [isLoading]);
+
+  // Listen for custom run-code and set-prompt events
+  useEffect(() => {
+    const handleSetPrompt = (e: Event) => {
+      const customEvent = e as CustomEvent;
+      setInputValue(customEvent.detail);
+      // Focus the input if possible
+      const inputEl = document.querySelector('textarea');
+      if (inputEl) {
+        inputEl.focus();
+      }
+    };
+
+    window.addEventListener('set-prompt', handleSetPrompt);
+    return () => {
+      window.removeEventListener('set-prompt', handleSetPrompt);
+    };
+  }, []);
+  useEffect(() => {
+    if (!hasStarted) {
+      setInputValue(''); // Clear input on new chat
+    }
+  }, [hasStarted, history]);
+
+  useEffect(() => {
+  }, [aiMemory]);
+
+  useEffect(() => {
+    localStorage.setItem('fontFamily', fontFamily);
+  }, [fontFamily]);
+
+  useEffect(() => {
+    const checkMobile = () => setIsMobile(window.innerWidth < 768);
+    checkMobile();
+    window.addEventListener('resize', checkMobile);
+    return () => window.removeEventListener('resize', checkMobile);
+  }, []);
+
+  const toggleTheme = () => {
+    setIsDark(!isDark);
+  };
+
+  useEffect(() => {
+    if (isDark) {
+      document.documentElement.classList.add('dark');
+      document.documentElement.classList.remove('light');
+    } else {
+      document.documentElement.classList.add('light');
+      document.documentElement.classList.remove('dark');
+    }
+  }, [isDark]);
+
+  useEffect(() => {
+    const html = document.documentElement;
+    if (fontSize === 'small') html.style.fontSize = '14px';
+    else if (fontSize === 'large') html.style.fontSize = '18px';
+    else html.style.fontSize = '16px';
+  }, [fontSize]);
+
+  useEffect(() => {
+    const html = document.documentElement;
+    html.classList.remove('font-sans', 'font-serif', 'font-mono');
+    html.classList.add(`font-${fontFamily}`);
+  }, [fontFamily]);
+
+  useEffect(() => {
+    localStorage.setItem('sendWithEnter', sendWithEnter.toString());
+  }, [sendWithEnter]);
+
+  useEffect(() => {
+    localStorage.setItem('developerMode', developerMode.toString());
+  }, [developerMode]);
+
+  useEffect(() => {
+    localStorage.setItem('streamResponses', streamResponses.toString());
+  }, [streamResponses]);
+
+  const handleScroll = () => {
+    if (!mainContentRef.current) return;
+    const { scrollTop, scrollHeight, clientHeight } = mainContentRef.current;
+    // Check if we are near the bottom of the container (accounting for pb-40 which is 160px)
+    const isAtBottom = scrollTop + clientHeight >= scrollHeight - 250;
+    isUserScrolledUp.current = !isAtBottom;
+  };
+
+  const scrollToBottom = (force = false) => {
+    if (!isUserScrolledUp.current || force) {
+      if (mainContentRef.current) {
+        mainContentRef.current.scrollTo({
+          top: mainContentRef.current.scrollHeight,
+          behavior: force ? 'smooth' : 'auto'
+        });
+      }
+    }
+  };
+
+  useEffect(() => {
+    scrollToBottom();
+  }, [messages, isLoading]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const isMac = navigator.platform.toLowerCase().includes('mac');
+      const mod = isMac ? e.metaKey : e.ctrlKey;
+      const k = e.key.toLowerCase();
+      const isOpenHotkey =
+        k === 'l' ? (mod && e.shiftKey) || e.altKey || mod : k === 'k' ? mod : false;
+      if (!isOpenHotkey) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setIsRadialMenuOpen((v) => !v);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const radialItems: RadialMenuItem[] = [
+    {
+      id: 'home',
+      label: 'Home',
+      icon: <Home className="h-5 w-5" aria-hidden />,
+      onSelect: () => {
+        setIsRadialMenuOpen(false);
+        handleHomeClick();
+      },
+    },
+    {
+      id: 'chat',
+      label: 'Chat',
+      icon: <MessageSquare className="h-5 w-5" aria-hidden />,
+      onSelect: () => {
+        setIsRadialMenuOpen(false);
+        setCurrentView('chat');
+      },
+    },
+    {
+      id: 'settings',
+      label: 'Settings',
+      icon: <Settings className="h-5 w-5" aria-hidden />,
+      onSelect: () => {
+        setIsRadialMenuOpen(false);
+        setIsSettingsOpen(true);
+      },
+    },
+  ];
+
+  // Focus search input when activated
+  useEffect(() => {
+    if (isSearchActive && searchInputRef.current) {
+      searchInputRef.current.focus();
+    }
+  }, [isSearchActive]);
+
+  // Focus edit input when activated
+  useEffect(() => {
+    if (editingSessionId && editInputRef.current) {
+      editInputRef.current.focus();
+    }
+  }, [editingSessionId]);
+
+  // Save history to localStorage
+  useEffect(() => {
+    localStorage.setItem('chatHistory', JSON.stringify(history));
+  }, [history]);
+
+  // Save currentSessionId to localStorage
+  useEffect(() => {
+    if (currentSessionId) {
+      localStorage.setItem('currentSessionId', currentSessionId);
+    } else {
+      localStorage.removeItem('currentSessionId');
+    }
+  }, [currentSessionId]);
+
+  // Save current session to history whenever messages update
+  useEffect(() => {
+    if (messages.length > 0 && currentSessionId) {
+      setHistory(prev => prev.map(session => 
+        session.id === currentSessionId 
+          ? { ...session, messages }
+          : session
+      ));
+    }
+  }, [messages, currentSessionId]);
+
+  // Load initial session on mount
+  useEffect(() => {
+    if (currentSessionId) {
+      const session = history.find(s => s.id === currentSessionId);
+      if (session) {
+        setMessages(session.messages);
+        setHasStarted(session.messages.length > 0);
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []); // Empty dependency array to run only on mount
+
+  const handleHomeClick = () => {
+    setCurrentSessionId(null);
+    setMessages([]);
+    setHasStarted(false);
+    if (window.innerWidth < 768) {
+      setIsSidebarOpen(false);
+    }
+  };
+
+  const handleSubmit = async (value: string) => {
+    if (!value.trim()) return;
+
+    const trimmed = value.trim();
+    setInputValue('');
+
+    let sessionId = currentSessionId;
+    if (!sessionId) {
+      sessionId = Date.now().toString();
+      setCurrentSessionId(sessionId);
+      const newSession: ChatSession = {
+        id: sessionId,
+        title: "Generating title...",
+        date: new Date(),
+        messages: []
+      };
+      setHistory(prev => [newSession, ...prev]);
+      
+      // Generate title asynchronously
+      generateTitle(value).then(title => {
+        setHistory(prev => prev.map(s => s.id === sessionId ? { ...s, title } : s));
+      });
+    } else {
+      // Move existing session to top
+      setHistory(prev => {
+        const index = prev.findIndex(s => s.id === sessionId);
+        if (index > 0) {
+          const newHistory = [...prev];
+          const [session] = newHistory.splice(index, 1);
+          return [session, ...newHistory];
+        }
+        return prev;
+      });
+    }
+
+    setHasStarted(true);
+    
+    // Add user message
+    const newMessages: Message[] = [
+      ...messages,
+      { role: 'user', content: value }
+    ];
+    setMessages(newMessages);
+    setIsLoading(true);
+    
+    // Force scroll to bottom when user sends a message
+    setTimeout(() => scrollToBottom(true), 100);
+
+    try {
+      const processedValue = value;
+
+      // Add placeholder for AI response
+      setMessages(prev => [...prev, { role: 'model', content: '' }]);
+      
+      let fullResponse = '';
+      const themeResearch =
+        buildWebsiteThemeResearchAddendum(processedValue) ??
+        buildWebsiteThemeResearchAddendum(value) ??
+        null;
+      const websiteIntent = buildWebsiteIntentAddendum(processedValue) ?? buildWebsiteIntentAddendum(value) ?? null;
+      const addendum = [themeResearch, websiteIntent].filter(Boolean).join('\n\n');
+      const customPersona = `${aiMemory ? `Here are some custom instructions/memory to keep in mind: ${aiMemory}. ` : ''}You must respond in ${language}. Your personality/mood is ${aiMood}. Keep your responses ${responseLength} in length. Your creativity level should be ${creativityLevel}.${addendum ? `\n\n${addendum}` : ''}`;
+      const stream = streamChat(newMessages, processedValue, customPersona, false, creativityLevel);
+      
+      if (streamResponses) {
+        for await (const chunk of stream) {
+          fullResponse += chunk;
+          setMessages(prev => {
+            const updated = [...prev];
+            updated[updated.length - 1] = { role: 'model', content: fullResponse };
+            return updated;
+          });
+        }
+      } else {
+        for await (const chunk of stream) {
+          fullResponse += chunk;
+        }
+        setMessages(prev => {
+          const updated = [...prev];
+          updated[updated.length - 1] = { role: 'model', content: fullResponse };
+          return updated;
+        });
+      }
+
+    } catch (error) {
+      const providerLabel = 'OpenAI';
+      const envVar = 'OPENAI_API_KEY';
+      const errorMessage = isQuotaExhaustedError(error)
+        ? `API quota exhausted. Check your ${providerLabel} plan or usage in Settings.`
+        : isApiKeyError(error)
+          ? `API key missing or invalid. Set ${envVar} in .env.local and restart the dev server.`
+          : "Sorry, I encountered an error.";
+      setMessages(prev => [...prev, { role: 'model', content: errorMessage }]);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    handleSubmitRef.current = handleSubmit;
+  });
+
+  const handleRegenerate = async (index: number) => {
+    if (index === 0) return;
+    const previousUserMessage = messages[index - 1];
+    if (previousUserMessage.role !== 'user') return;
+
+    setIsLoading(true);
+    
+    const historyUpToNow = messages.slice(0, index - 1);
+    setMessages([...historyUpToNow, previousUserMessage, { role: 'model', content: '' }]);
+
+    const startTime = Date.now();
+    let accumulatedResponse = '';
+    
+    try {
+      const themeResearch =
+        buildWebsiteThemeResearchAddendum(previousUserMessage.content) ?? null;
+      const websiteIntent =
+        buildWebsiteIntentAddendum(previousUserMessage.content) ?? null;
+      const addendum = [themeResearch, websiteIntent].filter(Boolean).join('\n\n');
+
+      const customPersona = `${aiMemory ? `Here are some custom instructions/memory to keep in mind: ${aiMemory}. ` : ''}You must respond in ${language}. Your personality/mood is ${aiMood}. Keep your responses ${responseLength} in length. Your creativity level should be ${creativityLevel}.${addendum ? `\n\n${addendum}` : ''}`;
+      const stream = streamChat(historyUpToNow, previousUserMessage.content, customPersona, true, creativityLevel);
+      
+      for await (const chunk of stream) {
+        accumulatedResponse += chunk;
+
+        if (Date.now() - startTime >= 2000) {
+           setMessages(prev => {
+            const updated = [...prev];
+            updated[updated.length - 1] = { role: 'model', content: accumulatedResponse };
+            return updated;
+          });
+        }
+      }
+
+      const elapsed = Date.now() - startTime;
+      if (elapsed < 2000) {
+        await new Promise(resolve => setTimeout(resolve, 2000 - elapsed));
+      }
+
+      setMessages(prev => {
+        const updated = [...prev];
+        updated[updated.length - 1] = { role: 'model', content: accumulatedResponse };
+        return updated;
+      });
+
+    } catch (error) {
+       const providerLabel = 'OpenAI';
+       const envVar = 'OPENAI_API_KEY';
+       const errorMessage = isQuotaExhaustedError(error)
+         ? `API quota exhausted. Check your ${providerLabel} plan or usage in Settings.`
+         : isApiKeyError(error)
+           ? `API key missing or invalid. Set ${envVar} in .env.local and restart the dev server.`
+           : "Sorry, I couldn't regenerate that.";
+       setMessages(prev => {
+         const updated = [...prev];
+         updated[updated.length - 1] = { role: 'model', content: errorMessage };
+         return updated;
+       });
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleLoadSession = (session: ChatSession) => {
+    setCurrentSessionId(session.id);
+    setMessages(session.messages);
+    setHasStarted(session.messages.length > 0);
+    if (window.innerWidth < 768) {
+      setIsSidebarOpen(false);
+    }
+  };
+
+  // Settings State
+  const [showToast, setShowToast] = useState(false);
+  const [toastMessage, setToastMessage] = useState('');
+
+  const showNotification = (message: string) => {
+    setToastMessage(message);
+    setShowToast(true);
+    setTimeout(() => setShowToast(false), 3000);
+  };
+
+  const deleteSession = (e: React.MouseEvent, sessionId: string) => {
+    e.stopPropagation();
+    // Removed confirm dialog for smoother interaction
+    setHistory(prev => prev.filter(s => s.id !== sessionId));
+    if (currentSessionId === sessionId) {
+      handleHomeClick();
+    }
+    showNotification('Chat deleted');
+  };
+
+  // ... (rest of the component)
+
+  const startRenaming = (e: React.MouseEvent, session: ChatSession) => {
+    e.stopPropagation();
+    setEditingSessionId(session.id);
+    setEditTitle(session.title);
+  };
+
+  const saveRename = (sessionId: string) => {
+    if (editTitle.trim()) {
+      setHistory(prev => prev.map(s => s.id === sessionId ? { ...s, title: editTitle.trim() } : s));
+    }
+    setEditingSessionId(null);
+  };
+
+  const filteredHistory = history.filter(session => 
+    session.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
+    session.messages.some(msg => msg.content.toLowerCase().includes(searchQuery.toLowerCase()))
+  );
+
+  return (
+    <div className={cn(
+      "h-screen w-full bg-[var(--bg-app)] text-[var(--text-primary)] flex flex-col items-center relative font-sans transition-colors duration-300 overflow-hidden"
+    )}>
+      
+      {/* Global Sidebar Toggle Button */}
+      {currentView === 'chat' && (
+        <button
+          onClick={() => setIsSidebarOpen(!isSidebarOpen)}
+          className={cn(
+            "fixed top-[14px] left-[18px] z-[80] p-2 rounded-lg transition-colors outline-none focus:outline-none focus-visible:outline-none focus-visible:ring-0",
+            "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+          )}
+        >
+          <AnimatedMenuIcon isOpen={isSidebarOpen} />
+        </button>
+      )}
+      
+      {/* Toast Notification */}
+      <AnimatePresence>
+        {showToast && (
+          <motion.div
+            initial={{ opacity: 0, y: -50, x: "-50%" }}
+            animate={{ opacity: 1, y: 20, x: "-50%" }}
+            exit={{ opacity: 0, y: -50, x: "-50%" }}
+            className="fixed top-0 left-1/2 z-[200] bg-[var(--bg-card)] border border-[var(--border-color)] text-[var(--text-primary)] px-4 py-2 rounded-full shadow-2xl flex items-center gap-2"
+          >
+            <Check className="w-4 h-4 text-emerald-500" />
+            <span className="text-sm font-medium">{toastMessage}</span>
+          </motion.div>
+        )}
+      </AnimatePresence>
+      <AnimatePresence>
+        {isSidebarOpen && currentView === 'chat' && (
+          <motion.div 
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setIsSidebarOpen(false)}
+            className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[60] md:hidden"
+          />
+        )}
+      </AnimatePresence>
+
+      {/* Left Sidebar */}
+      <motion.div
+        initial="closed"
+        animate={isSidebarOpen && currentView === 'chat' ? "open" : "closed"}
+        variants={sidebarVariants}
+        className="fixed top-0 left-0 bottom-0 w-[260px] bg-[var(--bg-sidebar)] z-[70] flex flex-col border-r border-[var(--border-color)] transition-colors duration-300"
+      >
+        <div className="p-3 space-y-2">
+          {/* Sidebar Header with Close Button */}
+          <motion.div variants={itemVariants} className="flex items-center justify-end px-2 mb-2 h-10">
+            <button 
+              onClick={handleHomeClick}
+              className="p-2 hover:bg-[var(--bg-hover)] rounded-lg transition-colors text-[var(--text-secondary)] hover:text-[var(--text-primary)] outline-none focus:outline-none"
+            >
+              <SquarePen className="w-5 h-5" />
+            </button>
+          </motion.div>
+
+          <motion.button 
+            variants={itemVariants}
+            onClick={handleHomeClick}
+            className="flex items-center gap-3 w-full px-3 py-2 hover:bg-[var(--bg-hover)] rounded-xl transition-colors group text-sm text-[var(--text-primary)] h-10 outline-none focus:outline-none"
+          >
+            <Plus className="w-4 h-4" />
+            <span>{t(language, 'newChat')}</span>
+          </motion.button>
+
+          <motion.div variants={itemVariants} className="relative h-10">
+            {isSearchActive ? (
+              <div className="flex items-center gap-2 px-3 py-2 bg-[var(--bg-input)] rounded-xl border border-[var(--border-color)] h-full">
+                <Search className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
+                <input
+                  ref={searchInputRef}
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search..."
+                  className="bg-transparent border-none outline-none text-sm text-[var(--text-primary)] w-full placeholder:text-[var(--text-muted)] h-full"
+                  onBlur={() => !searchQuery && setIsSearchActive(false)}
+                />
+                <button onClick={() => { setSearchQuery(''); setIsSearchActive(false); }} className="text-[var(--text-secondary)] hover:text-[var(--text-primary)] shrink-0">
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
+            ) : (
+              <button 
+                onClick={() => setIsSearchActive(true)}
+                className="flex items-center gap-3 w-full px-3 py-2 hover:bg-[var(--bg-hover)] rounded-xl transition-colors text-sm text-[var(--text-secondary)] h-full"
+              >
+                <Search className="w-4 h-4" />
+                <span>{t(language, 'searchChats')}</span>
+              </button>
+            )}
+          </motion.div>
+        </div>
+
+        <div className="flex-1 overflow-y-auto py-2 px-3">
+          <motion.div variants={itemVariants} className="text-xs font-medium text-[var(--text-muted)] px-3 mb-2 mt-4">{t(language, 'history')}</motion.div>
+          <motion.div variants={itemVariants}>
+          <AnimatePresence initial={false}>
+            {filteredHistory.length === 0 ? (
+              <motion.div 
+                key="empty"
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: "auto" }}
+                exit={{ opacity: 0, height: 0 }}
+                className="px-3 py-4 text-center text-xs text-[var(--text-muted)] italic overflow-hidden"
+              >
+                {searchQuery ? t(language, 'noChats') : t(language, 'noChats')}
+              </motion.div>
+            ) : (
+              filteredHistory.map((session) => (
+                <motion.div 
+                  layout
+                  initial={{ opacity: 0, x: -20, height: 0, marginBottom: 0 }}
+                  animate={{ opacity: 1, x: 0, height: 40, marginBottom: 4 }}
+                  exit={{ opacity: 0, x: -20, height: 0, marginBottom: 0 }}
+                  transition={{ duration: 0.2 }}
+                  key={session.id}
+                  className={cn(
+                    "group relative w-full flex items-center rounded-xl transition-colors overflow-hidden shrink-0",
+                    currentSessionId === session.id ? "bg-[var(--bg-hover)]" : "hover:bg-[var(--bg-hover)]"
+                  )}
+                >
+                {editingSessionId === session.id ? (
+                  <div className="flex items-center w-full px-2 h-full">
+                    <input
+                      ref={editInputRef}
+                      type="text"
+                      value={editTitle}
+                      onChange={(e) => setEditTitle(e.target.value)}
+                      onBlur={() => saveRename(session.id)}
+                      onKeyDown={(e) => e.key === 'Enter' && saveRename(session.id)}
+                      className="bg-[var(--bg-input)] text-[var(--text-primary)] text-sm rounded-lg px-2 py-1 w-full outline-none border border-[var(--border-color)]"
+                      autoFocus
+                    />
+                  </div>
+                ) : (
+                  <button 
+                    onClick={() => handleLoadSession(session)}
+                    className="flex-1 text-left px-3 text-sm text-[var(--text-primary)] truncate flex items-center h-full"
+                  >
+                    {session.title === "Generating title..." ? (
+                      <TextShimmer as="span" className="text-xs" duration={1.5}>
+                        Generating title...
+                      </TextShimmer>
+                    ) : (
+                      <span className="truncate">{session.title}</span>
+                    )}
+                  </button>
+                )}
+
+                {/* Hover Actions */}
+                {!editingSessionId && (
+                  <div className="absolute right-1 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity bg-[var(--bg-hover)] pl-2 shadow-[-10px_0_10px_var(--bg-hover)] h-full">
+                    <button 
+                      onClick={(e) => startRenaming(e, session)}
+                      className="p-1.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-app)] rounded-md"
+                      title="Rename"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                    </button>
+                    <button 
+                      onClick={(e) => deleteSession(e, session.id)}
+                      className="p-1.5 text-[var(--text-secondary)] hover:text-red-400 hover:bg-[var(--bg-app)] rounded-md"
+                      title="Delete"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+              </motion.div>
+            ))
+          )}
+          </AnimatePresence>
+          </motion.div>
+        </div>
+
+        <motion.div variants={itemVariants} className="p-3 border-t border-[var(--border-color)] space-y-1">
+          <button 
+            onClick={() => setIsChatManagerOpen(true)}
+            className="flex items-center gap-3 w-full px-3 py-2 hover:bg-[var(--bg-hover)] rounded-xl transition-colors text-sm text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+          >
+            <Download className="w-4 h-4" />
+            <span>Manage Chats</span>
+          </button>
+          <button 
+            onClick={() => setIsSettingsOpen(true)}
+            className="flex items-center gap-3 w-full px-3 py-2 hover:bg-[var(--bg-hover)] rounded-xl transition-colors text-sm text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+          >
+            <Settings className="w-4 h-4" />
+            <span>{t(language, 'settings')}</span>
+          </button>
+          <ThemeToggle isDark={isDark} toggleTheme={toggleTheme} />
+        </motion.div>
+      </motion.div>
+
+      {/* Main Content Area */}
+      <motion.div 
+        ref={mainContentRef}
+        onScroll={handleScroll}
+        animate={{ paddingLeft: isSidebarOpen && !isMobile && currentView === 'chat' ? "260px" : "0px" }}
+        transition={SIDEBAR_TRANSITION}
+        className="flex-1 w-full flex flex-col items-center relative h-screen overflow-y-auto"
+      >
+        
+        {/* Scrollable Content Container */}
+        {currentView === 'chat' ? (
+          <div className={cn(
+            "w-full flex flex-col items-center px-4",
+            !hasStarted ? "h-screen justify-center pb-20" : "pt-8 md:pt-12 pb-40"
+          )}>
+            <div className="w-full max-w-3xl flex flex-col gap-8">
+              
+              {/* Intro Title & Suggestions */}
+              <AnimatePresence mode="wait">
+                {!hasStarted && (
+                  <motion.div 
+                    key="intro"
+                    initial={{ opacity: 0, y: 20 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, scale: 0.95, filter: "blur(10px)" }}
+                    transition={{ duration: 0.5 }}
+                    className="flex flex-col items-center gap-6 w-full"
+                  >
+                    {!isRadialMenuVisible && (
+                      <motion.div
+                        initial={{ opacity: 0, scale: 1, filter: "blur(14px)" }}
+                        animate={{ opacity: 1, scale: 1, filter: "blur(0px)" }}
+                        transition={{ duration: 0.42, ease: [0.16, 1, 0.3, 1] }}
+                        className="relative flex items-center justify-center mb-10 mt-4"
+                      >
+                        <SiriOrb 
+                          size="112px" 
+                          colors={isDark ? {
+                            bg: "transparent",
+                            c1: "#ffffff",
+                            c2: "#ffffff",
+                            c3: "#f8f9fa",
+                          } : {
+                            bg: "transparent",
+                            c1: "#000000",
+                            c2: "#0a0a0a",
+                            c3: "#1a1a1a",
+                          }}
+                        />
+                      </motion.div>
+                    )}
+
+                    <GradualSpacing 
+                       text={t(language, 'whatCanIHelpWith')}
+                       className="text-4xl md:text-5xl font-medium text-[var(--text-primary)] tracking-tight text-center opacity-90 mb-2"
+                       delayMultiple={0.04}
+                       baseDelay={0.2}
+                    />
+                    
+                    <motion.div 
+                      initial={{ opacity: 0, y: 20, scale: 0.95 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      transition={{ delay: 0.2, duration: 0.6, ease: [0.16, 1, 0.3, 1] }}
+                      className="w-full pointer-events-auto"
+                    >
+                      <PromptInputBox
+                        placeholder={t(language, 'whatCanIHelpWith')}
+                        onSend={(msg) => handleSubmit(msg)}
+                        isLoading={isLoading}
+                        value={inputValue}
+                        onChange={setInputValue}
+                        language={language}
+                      />
+                    </motion.div>
+
+                    {!isMobile && (
+                      <motion.div
+                        initial={{ opacity: 0, y: 8, filter: 'blur(8px)' }}
+                        animate={{ opacity: 0.6, y: 0, filter: 'blur(0px)' }}
+                        transition={{ delay: 0.35, duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+                        className="fixed bottom-7 left-1/2 z-20 -translate-x-1/2 pointer-events-none"
+                      >
+                        <TextShimmer as="div" className="text-xs text-[var(--text-muted)]" duration={2.2}>
+                          Press Ctrl+K to open menu (Alt+L also works)
+                        </TextShimmer>
+                      </motion.div>
+                    )}
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
+              {/* Chat Messages */}
+              <AnimatePresence mode="wait">
+                {hasStarted && (
+                  <motion.div 
+                    key={currentSessionId || 'new-session'}
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    transition={{ duration: 0.3, ease: "easeOut" }}
+                    className="w-full flex-1 flex flex-col gap-8 relative"
+                  >
+                    {messages.map((msg, idx) => {
+                      const isSearching = idx > 0 && messages[idx - 1].role === 'user' && messages[idx - 1].content.startsWith('[Search: ');
+                      const isThinking = idx > 0 && messages[idx - 1].role === 'user' && messages[idx - 1].content.startsWith('[Think: ');
+                      return (
+                        <ChatMessage 
+                          key={idx} 
+                          role={msg.role} 
+                          content={msg.content} 
+                          onRegenerate={() => handleRegenerate(idx)}
+                          isStreaming={isLoading && idx === messages.length - 1 && msg.role === 'model'}
+                          isSearching={isSearching}
+                          isThinking={isThinking}
+                        />
+                      );
+                    })}
+                    <div ref={messagesEndRef} className="h-4" />
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+          </div>
+        ) : currentView === 'creators-menu' ? (
+          <div className="w-full h-full overflow-hidden flex items-center justify-center">
+            <CreatorsMenu onSelect={(type) => {
+              if (type === 'story') setCurrentView('story');
+            }} />
+          </div>
+        ) : (
+          <div className="w-full h-full overflow-hidden pt-14 pb-24 flex items-center justify-center">
+            <FakeTextStory onFullscreenChange={setIsStoryFullscreen} />
+          </div>
+        )}
+
+      </motion.div>
+
+      {/* Input Area */}
+      {currentView === 'chat' && hasStarted && (
+        <motion.div 
+          initial={false}
+          animate={{ 
+            paddingLeft: isSidebarOpen && !isMobile && currentView === 'chat' ? "260px" : "0px",
+            opacity: 1
+          }}
+          transition={SIDEBAR_TRANSITION}
+          className="fixed bottom-0 left-0 right-0 z-30 flex justify-center pointer-events-none px-4 pb-10 pt-16 bg-gradient-to-t from-[var(--bg-app)] via-[var(--bg-app)]/80 to-transparent"
+        >
+          <motion.div 
+            className="w-full max-w-3xl pointer-events-auto origin-bottom"
+            animate={{
+              scaleX: 1,
+              scaleY: 1,
+              opacity: 1,
+              y: 0
+            }}
+            transition={{ type: "spring", stiffness: 400, damping: 30 }}
+          >
+            <PromptInputBox
+              placeholder={t(language, 'typeMessage')}
+              onSend={(msg) => handleSubmit(msg)}
+              isLoading={isLoading}
+              value={inputValue}
+              onChange={setInputValue}
+              language={language}
+            />
+          </motion.div>
+        </motion.div>
+      )}
+
+      {!isStoryFullscreen && currentView !== 'creators-menu' && (
+        <>
+          <RadialCommandMenu
+            open={isRadialMenuOpen}
+            onOpenChange={setIsRadialMenuOpen}
+            items={radialItems}
+            orbColors={isDark ? {
+              bg: "transparent",
+              c1: "#ffffff",
+              c2: "#ffffff",
+              c3: "#f8f9fa",
+            } : {
+              bg: "transparent",
+              c1: "#000000",
+              c2: "#0a0a0a",
+              c3: "#1a1a1a",
+            }}
+            onVisibilityChange={setIsRadialMenuVisible}
+          />
+        </>
+      )}
+
+      {/* Modals */}
+      <ChatManagerModal 
+        isOpen={isChatManagerOpen} 
+        onClose={() => setIsChatManagerOpen(false)} 
+        history={history}
+        setHistory={setHistory}
+        currentSessionId={currentSessionId}
+        setCurrentSessionId={setCurrentSessionId}
+        setMessages={setMessages}
+        setHasStarted={setHasStarted}
+      />
+      <SettingsModal
+        isOpen={isSettingsOpen}
+        onClose={() => setIsSettingsOpen(false)}
+        onClearHistory={() => {
+          setHistory([]);
+          setMessages([]);
+          setHasStarted(false);
+          setCurrentSessionId(null);
+          localStorage.removeItem('chatHistory');
+          localStorage.removeItem('currentSessionId');
+        }}
+        language={language}
+        setLanguage={setLanguage}
+        aiMood={aiMood}
+        setAiMood={setAiMood}
+        responseLength={responseLength}
+        setResponseLength={setResponseLength}
+        creativityLevel={creativityLevel}
+        setCreativityLevel={setCreativityLevel}
+        fontSize={fontSize}
+        setFontSize={setFontSize}
+        isDark={isDark}
+        setIsDark={setIsDark}
+        sendWithEnter={sendWithEnter}
+        setSendWithEnter={setSendWithEnter}
+        aiMemory={aiMemory}
+        setAiMemory={setAiMemory}
+        fontFamily={fontFamily}
+        setFontFamily={setFontFamily}
+        developerMode={developerMode}
+        setDeveloperMode={setDeveloperMode}
+        streamResponses={streamResponses}
+        setStreamResponses={setStreamResponses}
+        model={model}
+        setModel={setModel}
+      />
+
+    </div>
+  );
+}

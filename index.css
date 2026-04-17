@@ -1,0 +1,307 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+  --bg-app: #000000;
+  --bg-sidebar: #000000;
+  --bg-card: #1A1A1A;
+  --bg-hover: #1A1A1A;
+  --bg-input: #1A1A1A;
+  --border-color: rgba(255, 255, 255, 0.1);
+  --text-primary: #ffffff;
+  --text-secondary: #a3a3a3; /* neutral-400 */
+  --text-muted: #737373; /* neutral-500 */
+  --shadow-color: rgba(0, 0, 0, 0.5);
+  --bg-user-message: #27272a;
+  --text-user-message: #ffffff;
+  --accent-color: #ffffff; /* White in dark mode */
+  --bg-dock: rgba(26, 26, 26, 0.6);
+}
+
+/* Light Mode Override */
+.light {
+  color-scheme: light;
+  --bg-app: #ffffff;
+  --bg-sidebar: #f9fafb; /* gray-50 */
+  --bg-card: #ffffff;
+  --bg-hover: #f3f4f6; /* gray-100 */
+  --bg-input: #f3f4f6; /* gray-100 */
+  --border-color: #e5e7eb; /* gray-200 */
+  --text-primary: #111827; /* gray-900 */
+  --text-secondary: #6b7280; /* gray-500 */
+  --text-muted: #9ca3af; /* gray-400 */
+  --shadow-color: rgba(0, 0, 0, 0.1);
+  --bg-user-message: #171717; /* neutral-900 */
+  --text-user-message: #ffffff;
+  --accent-color: #000000; /* Black in light mode */
+  --bg-dock: rgba(255, 255, 255, 0.6);
+}
+
+/* Custom Scrollbar — dark grey, low-profile */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background-image: linear-gradient(180deg, #3a3a3a, #525252);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background-image: linear-gradient(180deg, #4b4b4b, #6b6b6b);
+}
+
+.light ::-webkit-scrollbar-thumb {
+  background-color: #a1a1aa;
+}
+
+.light ::-webkit-scrollbar-thumb:hover {
+  background-color: #71717a;
+}
+
+.custom-scrollbar::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.custom-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+.custom-scrollbar::-webkit-scrollbar-thumb {
+  background-image: linear-gradient(180deg, #3a3a3a, #575757);
+  border-radius: 999px;
+}
+.custom-scrollbar::-webkit-scrollbar-thumb:hover {
+  background-image: linear-gradient(180deg, #4b4b4b, #727272);
+}
+
+/* Agent Network — subtle rotating rim (paired with Framer inner panel) */
+@keyframes agent-network-rim-rotate {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.agent-network-rim-glow {
+  animation: agent-network-rim-rotate 4.5s linear infinite;
+  will-change: transform;
+}
+
+/* Agents panel — traveling shimmer along border (iOS-style accent) */
+@keyframes agents-border-shimmer {
+  0% {
+    background-position: 0% 50%;
+  }
+  100% {
+    background-position: 200% 50%;
+  }
+}
+.agents-shimmer-border {
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.04) 0%,
+    rgba(255, 255, 255, 0.32) 42%,
+    rgba(255, 255, 255, 0.12) 52%,
+    rgba(255, 255, 255, 0.04) 100%
+  );
+  background-size: 200% 100%;
+  animation: agents-border-shimmer 3.2s ease-in-out infinite;
+}
+
+/* Smooth scrolling for the whole page */
+html {
+  scroll-behavior: smooth;
+}
+
+* {
+  scrollbar-width: auto;
+  scrollbar-color: #525252 transparent;
+}
+
+.light * {
+  scrollbar-color: #a1a1aa transparent;
+}
+
+body {
+  background-color: var(--bg-app);
+  color: var(--text-primary);
+  font-family: 'Inter', sans-serif;
+  transition: background-color 0.3s ease, color 0.3s ease;
+}
+
+/* Global smooth fade for theme transition */
+body * {
+  transition-property: background-color, border-color, color, fill, stroke, box-shadow;
+  transition-duration: 300ms;
+  transition-timing-function: ease-in-out;
+}
+
+@property --angle {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+
+.siri-orb {
+  display: grid;
+  grid-template-areas: "stack";
+  overflow: hidden;
+  border-radius: 50%;
+  position: relative;
+  background: radial-gradient(
+    circle,
+    rgba(0, 0, 0, 0.95) 0%,
+    rgba(0, 0, 0, 0.85) 40%,
+    rgba(0, 0, 0, 0.6) 80%
+  );
+  box-shadow: inset 0 0 30px rgba(0, 0, 0, 0.9), 0 4px 15px rgba(0, 0, 0, 0.2);
+}
+
+.dark .siri-orb {
+  background: radial-gradient(
+    circle,
+    rgba(255, 255, 255, 0.08) 0%,
+    rgba(255, 255, 255, 0.02) 30%,
+    transparent 70%
+  );
+  box-shadow: inset 0 0 20px rgba(255, 255, 255, 0.1), 0 4px 10px rgba(0, 0, 0, 0.2);
+}
+
+.siri-orb::before {
+  content: "";
+  display: block;
+  grid-area: stack;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  background:
+    conic-gradient(
+      from calc(var(--angle) * 1.2) at 30% 65%,
+      var(--c3) 0deg,
+      transparent 45deg 315deg,
+      var(--c3) 360deg
+    ),
+    conic-gradient(
+      from calc(var(--angle) * 0.8) at 70% 35%,
+      var(--c2) 0deg,
+      transparent 60deg 300deg,
+      var(--c2) 360deg
+    ),
+    conic-gradient(
+      from calc(var(--angle) * -1.5) at 65% 75%,
+      var(--c1) 0deg,
+      transparent 90deg 270deg,
+      var(--c1) 360deg
+    ),
+    conic-gradient(
+      from calc(var(--angle) * 2.1) at 25% 25%,
+      var(--c2) 0deg,
+      transparent 30deg 330deg,
+      var(--c2) 360deg
+    ),
+    conic-gradient(
+      from calc(var(--angle) * -0.7) at 80% 80%,
+      var(--c1) 0deg,
+      transparent 45deg 315deg,
+      var(--c1) 360deg
+    ),
+    radial-gradient(
+      ellipse 120% 80% at 40% 60%,
+      var(--c3) 0%,
+      transparent 50%
+    );
+  filter: blur(var(--blur-amount)) contrast(var(--contrast-amount)) saturate(1.2);
+  animation: rotate var(--animation-duration) linear infinite;
+  transform: translateZ(0);
+  will-change: transform;
+}
+
+.siri-orb::after {
+  content: "";
+  display: block;
+  grid-area: stack;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle at 45% 55%,
+    rgba(255, 255, 255, 0.4) 0%,
+    rgba(255, 255, 255, 0.1) 30%,
+    transparent 60%
+  );
+  mix-blend-mode: overlay;
+}
+
+.dark .siri-orb::after {
+  background: radial-gradient(
+    circle at 45% 55%,
+    rgba(255, 255, 255, 0.8) 0%,
+    rgba(255, 255, 255, 0.4) 30%,
+    transparent 60%
+  );
+}
+
+@keyframes rotate {
+  from {
+    --angle: 0deg;
+  }
+  to {
+    --angle: 360deg;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .siri-orb::before {
+    animation: none;
+  }
+}
+
+/* Monaco Editor VS Code IntelliSense Overrides */
+.monaco-editor .suggest-widget {
+  border-radius: 6px !important;
+  box-shadow: 0 4px 6px rgba(0, 0, 0, 0.3), 0 1px 3px rgba(0, 0, 0, 0.2) !important;
+  border: 1px solid #454545 !important;
+  overflow: hidden !important;
+}
+
+.monaco-editor .suggest-widget .monaco-list {
+  border-radius: 6px !important;
+}
+
+.monaco-editor .suggest-widget .monaco-list-row {
+  padding: 0 4px !important;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif !important;
+}
+
+.monaco-editor .suggest-widget .monaco-list-row.focused {
+  background-color: #04395e !important;
+}
+
+.monaco-editor .suggest-details {
+  border-radius: 6px !important;
+  box-shadow: 0 4px 6px rgba(0, 0, 0, 0.3), 0 1px 3px rgba(0, 0, 0, 0.2) !important;
+  border: 1px solid #454545 !important;
+}
+
+.monaco-editor .suggest-status-bar {
+  border-top: 1px solid #454545 !important;
+  padding: 2px 8px !important;
+  font-size: 11px !important;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif !important;
+}
+
+.light .agents-shimmer-border {
+  background: linear-gradient(
+    90deg,
+    rgba(0, 0, 0, 0.03) 0%,
+    rgba(0, 0, 0, 0.18) 42%,
+    rgba(0, 0, 0, 0.08) 52%,
+    rgba(0, 0, 0, 0.03) 100%
+  );
+  background-size: 200% 100%;
+}
